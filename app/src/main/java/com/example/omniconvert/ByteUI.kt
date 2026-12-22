@@ -28,6 +28,9 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.animation.core.tween
 
 // ---------- Root: bottom nav, one tab per category in Screens.kt ----------
 val redaction10 = FontFamily(Font(R.font.redaction10_bold))
@@ -94,7 +97,8 @@ fun ToolsScreen(
     var names by remember { mutableStateOf<List<String>>(emptyList()) }
     var showOpenPrompt by remember { mutableStateOf(false) }
     var showRename by remember { mutableStateOf(false) }
-
+    val scrollState = rememberScrollState()
+    var boxY by remember { mutableStateOf(0) }
     LaunchedEffect(initialUris) {
         if (initialUris.isNotEmpty()) { picked = initialUris; outcome = null }
     }
@@ -108,7 +112,7 @@ fun ToolsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -132,6 +136,7 @@ fun ToolsScreen(
                 if (prev != null && prev.inputMime != conv.inputMime) picked = emptyList()
                 selected = conv
                 outcome = null
+                scope.launch { scrollState.animateScrollTo(boxY, tween(800)) }   // bring the box to the top
             }
             Spacer(Modifier.height(12.dp))
         }
@@ -171,12 +176,11 @@ fun ToolsScreen(
         Spacer(Modifier.height(16.dp))
 
         FileBox(
-            when {
-                picked.isNotEmpty() -> "${picked.size} file(s) selected"
-                selected == null -> "Choose a tool first"
-                else -> "No files selected"
-            },
-            Modifier.fillMaxWidth().height(110.dp)
+            if (picked.isEmpty()) "No files selected" else "${picked.size} file(s) selected",
+            Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .onGloballyPositioned { boxY = it.positionInParent().y.toInt() }
         )
         Spacer(Modifier.height(16.dp))
 
@@ -207,7 +211,10 @@ fun ToolsScreen(
                         }
                         outcome = result
                         busy = false
-                        if (result.uris.isNotEmpty()) showOpenPrompt = true
+                        if (result.uris.isNotEmpty()) {
+                            picked = emptyList()   // empty the file box
+                            showOpenPrompt = true
+                        }
                     }
                 }
             }
