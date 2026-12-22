@@ -33,7 +33,9 @@ data class Conversion(
     val inputMime: String,
     val multiple: Boolean = false,
     val hasScale: Boolean = false,     // show the "scale %" chips on the convert screen
-    val hasQuality: Boolean = false    // show the quality slider on the convert screen
+    val hasQuality: Boolean = false,    // show the quality slider on the convert screen
+    val hasAngle: Boolean = false,
+    val hasPassword: Boolean = false
 )
 
 data class Category(val id: String, val title: String, val conversions: List<Conversion>)
@@ -50,6 +52,7 @@ val categories = listOf(
         Conversion("img_png", "Images → PNG", "image/*", true),
         Conversion("img_webp", "Images → WEBP", "image/*", true),
         Conversion("img_pdf", "Images → PDF", "image/*", true),
+        Conversion("img_rotate", "Rotate pictures", "image/*", true, hasAngle = true),
         Conversion("svg_png", "SVG → PNG", "image/svg+xml"),
         Conversion("img_resize", "Resize & compress images", "image/*", true,
             hasScale = true, hasQuality = true),
@@ -57,6 +60,10 @@ val categories = listOf(
     Category("pdf", "PDF tools", listOf(
         Conversion("pdf_from_img", "Images → PDF", "image/*", true),
         Conversion("pdf_merge", "Merge PDFs", "application/pdf", true),
+        Conversion("pdf_rotate", "Rotate PDF pages", "application/pdf", hasAngle = true),
+        Conversion("pdf_lock", "Lock PDF with password", "application/pdf", hasPassword = true),
+        Conversion("pdf_unlock", "Unlock PDF", "application/pdf", hasPassword = true),
+        Conversion("pdf_change", "Change PDF password", "application/pdf", hasPassword = true),
         Conversion("pdf_split", "Split PDF into pages", "application/pdf"),
         Conversion("svg_pdf", "SVGs → PDF", "image/svg+xml", true),
         Conversion("pdf_png", "PDF → PNG images", "application/pdf"),
@@ -296,7 +303,10 @@ suspend fun runConversion(
     id: String,
     uris: List<Uri>,
     scalePercent: Int = 100,
-    quality: Int = 80
+    quality: Int = 80,
+    angle: Int = 90,
+    password: String = "",
+    newPassword: String = ""
 ): Outcome {
     return when (id) {
 
@@ -371,6 +381,25 @@ suspend fun runConversion(
         "extract_audio" -> {
             val r = ImageConverter.extractAudio(context, uris.first())
             r.getOrNull()?.let { Outcome("Audio extracted", listOf(it), "Music/OmniConvert") }
+                ?: Outcome("Error: ${r.exceptionOrNull()?.message}")
+        }
+        "img_rotate" -> {
+            val results = Extras.rotateImages(context, uris, angle)
+            val saved = results.mapNotNull { it.getOrNull() }
+            if (saved.isEmpty())
+                Outcome("Failed: ${results.firstOrNull()?.exceptionOrNull()?.message}")
+            else
+                Outcome("Rotated ${saved.size}/${uris.size} picture(s)", saved, "Pictures/OmniConvert")
+        }
+
+        "pdf_rotate", "pdf_lock", "pdf_unlock", "pdf_change" -> {
+            val r = when (id) {
+                "pdf_rotate" -> Extras.rotatePdf(context, uris.first(), angle)
+                "pdf_lock" -> Extras.lockPdf(context, uris.first(), password)
+                "pdf_change" -> Extras.changePassword(context, uris.first(), password, newPassword)
+                else -> Extras.unlockPdf(context, uris.first(), password)
+            }
+            r.getOrNull()?.let { Outcome("Done!", listOf(it), "Download/OmniConvert") }
                 ?: Outcome("Error: ${r.exceptionOrNull()?.message}")
         }
 

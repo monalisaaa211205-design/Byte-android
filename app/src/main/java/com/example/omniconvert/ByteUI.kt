@@ -31,6 +31,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.platform.LocalFocusManager
 
 // ---------- Root: bottom nav, one tab per category in Screens.kt ----------
 val redaction10 = FontFamily(Font(R.font.redaction10_bold))
@@ -86,6 +89,8 @@ fun ToolsScreen(
     initialUris: List<Uri> = emptyList()
 ) {
     val context = LocalContext.current
+    val focusManager = LocalFocusManager.current
+    var query by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
 
     var picked by remember { mutableStateOf(initialUris) }
@@ -93,6 +98,10 @@ fun ToolsScreen(
     var busy by remember { mutableStateOf(false) }
     var scalePercent by remember { mutableStateOf(100) }
     var quality by remember { mutableStateOf(80) }
+    var angle by remember { mutableStateOf(90) }
+    var password by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var askPassword by remember { mutableStateOf(false) }
     var outcome by remember { mutableStateOf<Outcome?>(null) }
     var names by remember { mutableStateOf<List<String>>(emptyList()) }
     var showOpenPrompt by remember { mutableStateOf(false) }
@@ -108,6 +117,28 @@ fun ToolsScreen(
     ) { uris ->
         if (uris.isNotEmpty()) { picked = uris; outcome = null }
     }
+    fun startConversion() {
+        val conv = selected ?: return
+        val secret = password
+        password = ""
+        val newSecret = newPassword
+        newPassword = ""
+        busy = true
+        outcome = null
+        scope.launch {
+            val files = if (conv.multiple) picked else picked.take(1)
+            val result = runConversion(context, conv.id, files, scalePercent, quality, angle, secret, newSecret)
+            names = withContext(Dispatchers.IO) {
+                result.uris.map { getDisplayName(context, it) ?: "file" }
+            }
+            outcome = result
+            busy = false
+            if (result.uris.isNotEmpty()) {
+                picked = emptyList()
+                showOpenPrompt = true
+            }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -116,6 +147,22 @@ fun ToolsScreen(
             .padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            singleLine = true,
+            placeholder = { Text("Search tools") },
+            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { query = ""; focusManager.clearFocus() }) {
+                        Icon(Icons.Filled.Clear, contentDescription = "Clear search")
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(16.dp))
         Text(
             title,
             style = MaterialTheme.typography.displaySmall,
@@ -130,11 +177,23 @@ fun ToolsScreen(
         Text("Choose Tool", style = MaterialTheme.typography.titleLarge, fontFamily = Redaction35, modifier = Modifier.fillMaxWidth())
         Spacer(Modifier.height(16.dp))
 
-        category.conversions.forEach { conv ->
+        val shown = if (query.isBlank()) {
+            (category.conversions + listOfNotNull(selected)).distinctBy { it.title }
+        } else {
+            categories.flatMap { it.conversions }
+                .distinctBy { it.title }
+                .filter { it.title.contains(query.trim(), ignoreCase = true) }
+        }
+        if (shown.isEmpty()) Text("No tool found. Try another word.")
+
+        shown.forEach { conv ->
+
             OptionCard(conv.title, selected = selected?.id == conv.id) {
+                focusManager.clearFocus()
                 val prev = selected
                 if (prev != null && prev.inputMime != conv.inputMime) picked = emptyList()
                 selected = conv
+                password=""
                 outcome = null
                 scope.launch { scrollState.animateScrollTo(boxY, tween(800)) }   // bring the box to the top
             }
@@ -165,6 +224,16 @@ fun ToolsScreen(
                     valueRange = 10f..100f
                 )
             }
+            if (conv.hasAngle) {
+                Spacer(Modifier.height(8.dp))
+                Text("Turn which way?", modifier = Modifier.fillMaxWidth())
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    listOf(90 to "Right ↻", 270 to "Left ↺", 180 to "Upside down").forEach { (a, label) ->
+                        FilterChip(selected = angle == a, onClick = { angle = a }, label = { Text(label) })
+                    }
+                }
+            }
+
         }
 
         Spacer(Modifier.height(24.dp))
@@ -199,27 +268,10 @@ fun ToolsScreen(
             enabled = picked.isNotEmpty() && selected != null && !busy,
             modifier = Modifier.fillMaxWidth().height(52.dp),
             onClick = {
-                val conv = selected
-                if (conv != null) {
-                    busy = true
-                    outcome = null
-                    scope.launch {
-                        val files = if (conv.multiple) picked else picked.take(1)
-                        val result = runConversion(context, conv.id, files, scalePercent, quality)
-                        names = withContext(Dispatchers.IO) {
-                            result.uris.map { getDisplayName(context, it) ?: "file" }
-                        }
-                        outcome = result
-                        busy = false
-                        if (result.uris.isNotEmpty()) {
-                            picked = emptyList()   // empty the file box
-                            showOpenPrompt = true
-                        }
-                    }
-                }
+                if (selected?.hasPassword == true) askPassword = true
+                else startConversion()
             }
         ) { Text(if (busy) "Working..." else "Convert & Save") }
-
         Spacer(Modifier.height(16.dp))
 
         outcome?.let { o ->
@@ -245,6 +297,43 @@ fun ToolsScreen(
                 }
             }
         }
+    }
+    if (askPassword) {
+        val changing = selected?.id == "pdf_change"
+        val close = { askPassword = false; password = ""; newPassword = "" }
+        AlertDialog(
+            onDismissRequest = close,
+            title = { Text(if (changing) "Change password" else "Type the password") },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = password,
+                        onValueChange = { password = it },
+                        singleLine = true,
+                        label = { Text(if (changing) "Old password" else "Password") }
+                    )
+                    if (changing) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedTextField(
+                            value = newPassword,
+                            onValueChange = { newPassword = it },
+                            singleLine = true,
+                            label = { Text("New password") }
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = password.isNotEmpty() && (!changing || newPassword.isNotEmpty()),
+                    onClick = {
+                        askPassword = false
+                        startConversion()
+                    }
+                ) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = close) { Text("Cancel") } }
+        )
     }
 
     if (showOpenPrompt) {

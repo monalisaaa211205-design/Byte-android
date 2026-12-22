@@ -26,7 +26,7 @@ import java.io.OutputStream
 object PdfTools {
 
     /** Creates a PDF in Downloads/OmniConvert[/subfolder] and lets [write] fill it. */
-    private fun savePdf(
+    internal fun savePdf(
         context: Context,
         filename: String,
         subfolder: String,
